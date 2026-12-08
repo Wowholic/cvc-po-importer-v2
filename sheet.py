@@ -2,6 +2,9 @@
 
 import json
 import logging
+import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
@@ -37,9 +40,48 @@ def credentials():
     return creds
 
 
-def tab_range(cells: str) -> str:
-    title = SHEET_TAB.replace("'", "''")
+def tab_range(cells: str, tab: str) -> str:
+    title = tab.replace("'", "''")
     return f"'{title}'!{cells}"
+
+
+def current_year() -> int:
+    return datetime.now(ZoneInfo("America/New_York")).year
+
+
+def pick_tab(titles: list[str], configured: str, year: int) -> tuple[str, str]:
+    """The tracking tab for this year, and a note when it had to fall back.
+
+    The tab is named after its year (PO/SO/INV TRACKING 2026) and a new one is
+    made each January. This year's tab wins. If it doesn't exist yet, the newest
+    earlier year's tab is used, with a note saying so. A name without a year is
+    used as it is.
+    """
+    found = re.search(r"(?<!\d)20\d\d(?!\d)", configured)
+    if not found:
+        return configured, ""
+    before, after = configured[:found.start()], configured[found.end():]
+    wanted = f"{before}{year}{after}"
+    if wanted in titles:
+        return wanted, ""
+    pattern = re.compile(rf"{re.escape(before)}(20\d\d){re.escape(after)}")
+    earlier = sorted(
+        (int(match.group(1)), title)
+        for title in titles
+        if (match := pattern.fullmatch(title)) and int(match.group(1)) < year
+    )
+    if not earlier:
+        raise SheetError(f"The spreadsheet has no tab named {wanted}.")
+    used = earlier[-1][1]
+    return used, f"There is no {wanted} tab yet, so the lines went to {used}."
+
+
+def tracking_tab(sheets) -> tuple[str, int, str]:
+    """(tab title, its sheet id, note) for this year's tracking tab."""
+    meta = sheets.spreadsheets().get(spreadsheetId=SHEET_ID, fields="sheets.properties").execute()
+    ids = {sheet["properties"]["title"]: sheet["properties"]["sheetId"] for sheet in meta.get("sheets") or []}
+    title, note = pick_tab(list(ids), SHEET_TAB, current_year())
+    return title, ids[title], note
 
 
 # Column M (Sales Amount) and the tab's width through AC (Backlog Note).
@@ -80,8 +122,8 @@ def first_writable_row(existing, count: int) -> int:
     return len(existing) + 1
 
 
-def existing_po_numbers(sheets) -> set[str]:
-    result = sheets.spreadsheets().values().get(spreadsheetId=SHEET_ID, range=tab_range("B:B")).execute()
+def existing_po_numbers(sheets, tab: str) -> set[str]:
+    result = sheets.spreadsheets().values().get(spreadsheetId=SHEET_ID, range=tab_range("B:B", tab)).execute()
     numbers = set()
     for row in result.get("values") or []:
         if not row:
@@ -92,17 +134,7 @@ def existing_po_numbers(sheets) -> set[str]:
     return numbers
 
 
-def pos_sheet_id(sheets) -> int:
-    meta = sheets.spreadsheets().get(spreadsheetId=SHEET_ID, fields="sheets.properties").execute()
-    for sheet in meta["sheets"]:
-        props = sheet["properties"]
-        if props["title"] == SHEET_TAB:
-            return props["sheetId"]
-    raise SheetError(f"The spreadsheet has no tab named {SHEET_TAB}.")
-
-
-def plain_format(sheets, start: int, end: int) -> None:
-    sheet_id = pos_sheet_id(sheets)
+def plain_format(sheets, sheet_id: int, start: int, end: int) -> None:
     solid_border = {"style": "SOLID", "width": 1, "color": {"red": 0, "green": 0, "blue": 0}}
 
     def cell_range(first_column: int, last_column: int) -> dict:
@@ -194,12 +226,13 @@ def append_purchase_orders(raw_rows, sales_order_number: str = "") -> dict:
     rows = validate_rows(raw_rows)
     try:
         sheets = build("sheets", "v4", credentials=credentials(), cache_discovery=False)
-        known = existing_po_numbers(sheets)
+        tab, sheet_id, note = tracking_tab(sheets)
+        known = existing_po_numbers(sheets, tab)
         fresh, skipped = partition_new(rows, known)
         if fresh:
             existing = sheets.spreadsheets().values().get(
                 spreadsheetId=SHEET_ID,
-                range=tab_range("A:AC"),
+                range=tab_range("A:AC", tab),
                 valueRenderOption="FORMATTED_VALUE",
             ).execute()
             start = first_writable_row(existing.get("values") or [], len(fresh))
@@ -207,12 +240,12 @@ def append_purchase_orders(raw_rows, sales_order_number: str = "") -> dict:
             end = start + len(values) - 1
             sheets.spreadsheets().values().update(
                 spreadsheetId=SHEET_ID,
-                range=tab_range(f"A{start}:{LAST_WRITTEN_COLUMN}{end}"),
+                range=tab_range(f"A{start}:{LAST_WRITTEN_COLUMN}{end}", tab),
                 valueInputOption="USER_ENTERED",
                 body={"values": values},
             ).execute()
             try:
-                plain_format(sheets, start, end)
+                plain_format(sheets, sheet_id, start, end)
             except (HttpError, SheetError):
                 logger.exception("row formatting failed after the lines were written")
     except SheetError:
@@ -222,4 +255,8 @@ def append_purchase_orders(raw_rows, sales_order_number: str = "") -> dict:
         raise SheetError(f"The spreadsheet rejected the update ({status}).") from error
     except (json.JSONDecodeError, OSError, ValueError) as error:
         raise SheetError(str(error)) from error
-    return {"written": len(fresh), "skipped": skipped, "url": SHEET_URL}
+    result = {"written": len(fresh), "skipped": skipped, "url": SHEET_URL}
+    if note:
+        # Shown in the result banner, which turns orange so it gets noticed.
+        result["message"] = note
+    return result

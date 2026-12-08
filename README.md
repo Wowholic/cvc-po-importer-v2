@@ -2,7 +2,7 @@
 
 Order Entry turns a customer's purchase-order PDF into an order. Gemini reads the PDF and the app fills a form. A person checks the form, then sends the order to:
 
-- the **PO/SO/INV TRACKING 2026** tab of the [Sales Order Tracker](https://docs.google.com/spreadsheets/d/1clSeKesFcx5F8ceOVZEX6EoUNoe3EzKXBWbDGpFxhVE/edit) spreadsheet, and/or
+- this year's **PO/SO/INV TRACKING** tab (2026 now) of the [Sales Order Tracker](https://docs.google.com/spreadsheets/d/1clSeKesFcx5F8ceOVZEX6EoUNoe3EzKXBWbDGpFxhVE/edit) spreadsheet, and/or
 - **Zoho Books**, as a draft sales order with the PDF attached.
 
 The app never emails the customer, confirms the Zoho order, or creates customers or items.
@@ -98,7 +98,7 @@ The person can change every match before submitting.
 ## Spreadsheet
 
 - **File:** [Sales Order Tracker](https://docs.google.com/spreadsheets/d/1clSeKesFcx5F8ceOVZEX6EoUNoe3EzKXBWbDGpFxhVE/edit) (`1clSeKesFcx5F8ceOVZEX6EoUNoe3EzKXBWbDGpFxhVE`)
-- **Writes to:** the **PO/SO/INV TRACKING 2026** tab
+- **Writes to:** this year's tracking tab, **PO/SO/INV TRACKING 2026** in 2026. The app swaps the year in `SHEET_TAB` for the current year in Cincinnati, so on January 1 it moves to **PO/SO/INV TRACKING 2027** by itself, without a settings change. Until that tab exists, lines go to the newest earlier year's tab and the result banner says so.
 - **Reads from:** the **INVENTORY** tab, column B (SIZE) and column C (Fig. No. QB)
 
 New lines go on the first free row. A row is free if it's empty, or if its only value is `$0.00` in column M from the prefilled formula. If the customer PO number is already in column B, the line is skipped and the banner says so.
@@ -146,7 +146,7 @@ cp .env.example .env      # then fill in the values below
 | `GEMINI_MODEL` | Gemini model. Default `gemini-flash-latest`. |
 | `GOOGLE_SERVICE_ACCOUNT_JSON` | Google service account JSON, on one line. |
 | `GOOGLE_IMPERSONATE` | The Google user the service account acts as. That user needs edit access to the spreadsheet. |
-| `SHEET_ID` / `SHEET_TAB` | Spreadsheet and tab to write to. Defaults: the Sales Order Tracker, `PO/SO/INV TRACKING 2026`. |
+| `SHEET_ID` / `SHEET_TAB` | Spreadsheet and tab to write to. Defaults: the Sales Order Tracker, `PO/SO/INV TRACKING 2026`. The year in the tab name is replaced by the current year (see [Spreadsheet](#spreadsheet)). |
 | `INVENTORY_TAB` | The inventory tab, always in the same spreadsheet as `SHEET_ID`. Default `INVENTORY`. |
 | `ZOHO_CLIENT_ID`, `ZOHO_CLIENT_SECRET`, `ZOHO_REFRESH_TOKEN` | Zoho API access. Token scopes: `ZohoBooks.contacts.READ`, `ZohoBooks.settings.READ`, `ZohoBooks.salesorders.CREATE`, `ZohoBooks.salesorders.READ` (for Print Sales Order). |
 | `ZOHO_ORGANIZATION_ID` | Zoho Books organization id. |
@@ -231,7 +231,7 @@ The tests don't call Gemini, Zoho or Google Sheets. `test_real_orders.py` runs l
 | `catalog.py` | Saves the Zoho and inventory lists in `cache/catalog.json`. |
 | `figures.py` | Reads figure numbers and sizes from the INVENTORY tab. |
 | `rows.py` | Puts each line into the tracking-tab columns. |
-| `sheet.py` | Finds the first free row and writes to the spreadsheet. |
+| `sheet.py` | Picks this year's tracking tab, finds the first free row and writes to the spreadsheet. |
 | `zoho_customers.py` | Reads customers, items, payment terms and delivery methods from Zoho. |
 | `zoho_orders.py` | Creates the Zoho draft, attaches the PDF, and downloads the sales order PDF. |
 | `auth.py` | Shared sign-in, session cookie and lockout. |
