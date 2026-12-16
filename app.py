@@ -22,7 +22,8 @@ from auth import (
     record_failure,
     verify_session,
 )
-from config import MAX_PDF_BYTES
+from ap import APError, list_documents, read_document, write_lines
+from config import AP_FOLDER_URL, AP_SHEET_URL, MAX_PDF_BYTES
 from extract_po import ExtractError, extract_bytes, gemini_usage, reset_gemini_usage
 from rows import RowError, validate_rows
 from figures import figure_choices
@@ -140,6 +141,52 @@ def logout():
 @app.get("/")
 def index():
     return render_template("index.html")
+
+
+@app.get("/ap")
+def ap_page():
+    return render_template("ap.html", folder_url=AP_FOLDER_URL, sheet_url=AP_SHEET_URL)
+
+
+@app.post("/api/ap/documents")
+def ap_documents():
+    try:
+        return jsonify(list_documents())
+    except APError as error:
+        return fail(str(error), 502)
+    except Exception as error:
+        app.logger.exception("AP folder listing failed")
+        return fail("The AP Drive folder could not be read.", 502, f"{type(error).__name__}: {error}")
+
+
+@app.post("/api/ap/read")
+def ap_read():
+    body = request.get_json(silent=True) or {}
+    try:
+        return respond({"line": read_document(body.get("id"))})
+    except APError as error:
+        return fail(str(error), 502)
+    except ExtractError as error:
+        app.logger.warning("invoice read failed: %s (%s)", error, error.detail)
+        return fail(str(error), 502, error.detail or f"Gemini: {error}")
+    except Exception as error:
+        app.logger.exception("invoice read failed")
+        return fail("The document could not be read.", 502, f"{type(error).__name__}: {error}")
+
+
+@app.post("/api/ap/write")
+def ap_write():
+    body = request.get_json(silent=True) or {}
+    lines = body.get("lines")
+    if not isinstance(lines, list) or len(lines) > 500:
+        return fail("Send the lines to add.", 400)
+    try:
+        return jsonify(write_lines(lines))
+    except APError as error:
+        return fail(str(error), 502)
+    except Exception as error:
+        app.logger.exception("AP spreadsheet write failed")
+        return fail("The lines could not be added to the AP spreadsheet.", 502, f"{type(error).__name__}: {error}")
 
 
 @app.post("/api/extract")

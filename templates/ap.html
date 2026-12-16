@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>CVC - Accounts Payable</title>
+  <link rel="icon" href="/static/favicon.ico?v=1">
+  <link rel="stylesheet" href="/static/app.css?v=32">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/">
+      <img class="logo" src="/static/cvc-logo.png?v=1" alt="CVC Valves">
+      <h1 class="name">Accounts Payable</h1>
+    </a>
+    <div class="top-actions">
+      <form method="post" action="/logout">
+        <button type="submit" class="sheet-link">Log out</button>
+      </form>
+    </div>
+  </header>
+
+  <div class="shell">
+    <section class="ap" aria-labelledby="ap-title">
+      <div class="intro">
+        <h2 id="ap-title">Import Accounts Payable</h2>
+        <p>Adds the invoices from the <a href="{{ folder_url }}" target="_blank" rel="noopener">AP folder</a> to the <a href="{{ sheet_url }}" target="_blank" rel="noopener">AP spreadsheet</a>.</p>
+      </div>
+      <div class="ap-actions">
+        <button type="button" id="ap-run" class="primary">
+          <span id="ap-spin" class="spin" hidden></span>
+          <span id="ap-label">Import invoices</span>
+        </button>
+        <p id="ap-status" class="ap-status" role="status"></p>
+      </div>
+      <div id="ap-result" class="banner" role="status" hidden></div>
+    </section>
+  </div>
+  <script src="/static/ap.js?v=2"></script>
+</body>
+</html>

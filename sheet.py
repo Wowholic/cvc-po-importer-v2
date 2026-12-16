@@ -27,14 +27,14 @@ class SheetError(Exception):
     pass
 
 
-def credentials():
+def credentials(scopes=None):
     if not GOOGLE_SERVICE_ACCOUNT_JSON:
         raise SheetError("Set GOOGLE_SERVICE_ACCOUNT_JSON to the service account JSON.")
     try:
         info = json.loads(GOOGLE_SERVICE_ACCOUNT_JSON)
     except json.JSONDecodeError as error:
         raise SheetError("GOOGLE_SERVICE_ACCOUNT_JSON is not valid JSON.") from error
-    creds = service_account.Credentials.from_service_account_info(info, scopes=SCOPES)
+    creds = service_account.Credentials.from_service_account_info(info, scopes=scopes or SCOPES)
     if GOOGLE_IMPERSONATE:
         creds = creds.with_subject(GOOGLE_IMPERSONATE)
     return creds

@@ -7,15 +7,18 @@ Order Entry turns a customer's purchase-order PDF into an order. Gemini reads th
 
 The app never emails the customer, confirms the Zoho order, or creates customers or items.
 
+A second page, **/ap**, imports supplier invoices for accounts payable (see [Accounts payable](#accounts-payable-ap)).
+
 ## Tools it uses
 
 | Tool | What for |
 | --- | --- |
 | **Gemini** (Google AI) | Reads the PDF. Helps match a field only when the app can't decide on its own. |
 | **Google Sheets** | Writes order lines to the tracking tab. Reads figure numbers and sizes from the INVENTORY tab. |
+| **Google Drive** | The /ap page reads invoices from the AP folder. Read only. |
 | **Zoho Books** | Reads customers, items, payment terms and delivery methods. Creates the draft sales order. |
 | **Flask** (Python) | Runs the web app. |
-| **pdfplumber**, **pypdf** (Python) | Find where text sits in the PDF, draw the highlights, and merge PDFs for Print Sales Order. |
+| **pdfplumber**, **pypdf**, **openpyxl**, **xlrd** (Python) | Find where text sits in the PDF, draw the highlights, merge PDFs for Print Sales Order, and read Excel invoices on /ap. |
 
 ## How to use it
 
@@ -130,6 +133,36 @@ Creates one **draft** sales order and attaches the PDF. It needs a customer, pay
 
 If both destinations are ticked, Zoho goes first so its SO number can be written in column D. If Zoho fails, nothing is written to the spreadsheet.
 
+## Accounts payable (/ap)
+
+The **/ap** page has one button, **Import invoices**. It reads every document in the [AP folder](https://drive.google.com/drive/folders/1CyggEZtYsROzhzh5cQFa9izyzA5BgWfK) on Google Drive and adds one line per document to the **APs** tab of the [AP spreadsheet](https://docs.google.com/spreadsheets/d/1Pkvjtlfba51DLhMJeJA_e9rDmwMC6YUhWUkXZ3Lit-k/edit).
+
+1. The page lists the folder and shows how many documents it found.
+2. It reads them three at a time and counts progress ("Read 4 of 12…"). Each document is its own request, so a full folder never hits the server's time limit.
+3. When all are read, it adds the lines in one write, then says it's done, with a link to the spreadsheet. If some documents couldn't be read, it says how many (their names are in the browser console). Files of other kinds (Word, zip…) are ignored.
+
+The app only reads the folder. It never moves or deletes a file, so **every document in the folder is added again on the next run**: empty the folder once its lines are in.
+
+| Column | What is written |
+| --- | --- |
+| A VENDOR | The company that sent the invoice (never CVC). |
+| B INV# | The invoice number, kept as text so leading zeros stay. |
+| C INV DATE | The invoice date. |
+| D AMOUNT | The total due, with tax and shipping. A credit is negative. |
+| G DUE DATE | The due date printed on the document. Otherwise Gemini works it out from the terms or text (`Net 30`, "due in one week", "due on receipt"). Empty when nothing on the document says when payment is due: no usual terms are assumed. |
+
+PO ATTACHED, RECEIPT ATTACHED, CHECK NO and REMARKS (E, F, H, I) are left alone. New lines go under the last row with anything in A to I.
+
+**What it reads, and how it keeps Gemini cheap.** One Gemini call per document, with a short prompt and a fixed answer format.
+
+- **PDFs with text** are sent as their text, about 20% fewer tokens than the page (roughly 450 instead of 560). If the answer then lacks the vendor or amount, for example because the vendor's name is only in its logo, the PDF is read again as a picture.
+- **Scanned PDFs** have no text to pull out, so they are sent as pictures, at normal resolution. Low resolution would halve their cost but can misread small digits in amounts, and a wrong amount wouldn't be noticed. A PDF over 10 pages is cut to its first 8 and last 2 pages.
+- **Images** (JPG, PNG, WebP, HEIC; TIFF, BMP and GIF are converted to PNG) are sent as they are.
+- **Spreadsheets** (`.xlsx`, `.xls`, `.csv`, Google Sheets) are turned into plain text first, since Gemini can't open Excel files.
+- When a scan or image comes back without a vendor or amount (not the invoice number: utility bills often have none), it's read once more at high resolution. Only faint or small-print scans pay for that second look.
+
+Measured: a text PDF or spreadsheet invoice costs about $0.0004–0.0005, a one-page scan about $0.0013. A document that isn't an invoice (a purchase order, a statement) can make Gemini think longer, up to about a cent.
+
 ## Setup
 
 ```bash
@@ -153,7 +186,10 @@ cp .env.example .env      # then fill in the values below
 | `ZOHO_ACCOUNTS_DOMAIN` / `ZOHO_API_DOMAIN` | Default `accounts.zoho.com` / `www.zohoapis.com`. Use the `.eu` versions for an EU account. |
 | `AUTH_USER` / `AUTH_PASSWORD` | Shared sign-in. Password: at least 12 characters. |
 | `AUTH_SECRET` | Random key for the session cookie, at least 32 characters (`openssl rand -hex 32`). |
+| `AP_FOLDER_ID` / `AP_SHEET_ID` / `AP_TAB` | The /ap page's Drive folder, spreadsheet and tab. Defaults: the AP folder, the AP spreadsheet, `APs`. |
 | `PORT` | Local port. Default `8080`. |
+
+**Drive access for /ap.** The service account acts as `GOOGLE_IMPERSONATE` through domain-wide delegation. Reading the AP folder needs the `https://www.googleapis.com/auth/drive.readonly` scope added to that delegation, once, by a Google Workspace admin. In the [Admin console](https://admin.google.com): Security → Access and data control → API controls → Manage domain-wide delegation, edit client ID `113804108566673191363`, and add the scope next to the existing spreadsheets one. The **Google Drive API** must also be enabled in the service account's Google Cloud project (`po-importer`): [enable it here](https://console.cloud.google.com/apis/api/drive.googleapis.com/overview?project=867726093540). The impersonated user also needs access to the AP folder and edit access to the AP spreadsheet.
 
 ## Run
 
@@ -182,6 +218,10 @@ Everything except the sign-in page needs a signed-in session. Without one, the A
 | `GET /login`, `POST /login` | Sign-in page and sign-in. |
 | `POST /logout` | Sign out. |
 | `GET /` | The main page. |
+| `GET /ap` | The accounts payable page. |
+| `POST /api/ap/documents` | The documents in the AP folder (`documents`), and files that can't be read (`skipped`). |
+| `POST /api/ap/read` | Send `{"id": "<Drive file id>"}`. Gemini reads that document and returns its APs line. |
+| `POST /api/ap/write` | Send `{"lines": [...]}`. Adds them under the last filled row of the APs tab. |
 | `POST /api/extract` | Upload a PDF (`pdf`). Gemini reads it and returns the lines, and the highlighted PDF in base64 (`highlighted`, or `null`). |
 | `POST /api/resolve` | Send the lines. Returns the customer, terms, delivery method, figure and item matches. |
 | `POST /api/submit` | Send the order. Fields: `spreadsheet` and `zoho` (`"true"`/`"false"`), `rows` (JSON lines), `order` (Zoho details), `pdf`. |
@@ -217,7 +257,7 @@ The real bill:
 .venv/bin/python -m unittest
 ```
 
-The tests don't call Gemini, Zoho or Google Sheets. `test_real_orders.py` runs lines from real purchase orders against the saved catalog (it's skipped if `cache/catalog.json` is missing). When a PDF is matched wrong, add its line there with the right answer. `test_highlight.py` builds a small PDF itself to test the highlights.
+The tests don't call Gemini, Zoho or Google Sheets. `test_real_orders.py` runs lines from real purchase orders against the saved catalog (it's skipped if `cache/catalog.json` is missing). When a PDF is matched wrong, add its line there with the right answer. `test_highlight.py` builds a small PDF itself to test the highlights. `test_ap.py` covers the /ap page: sheet values, file kinds, text-first PDFs and the second reads.
 
 ## Files
 
@@ -234,6 +274,7 @@ The tests don't call Gemini, Zoho or Google Sheets. `test_real_orders.py` runs l
 | `sheet.py` | Picks this year's tracking tab, finds the first free row and writes to the spreadsheet. |
 | `zoho_customers.py` | Reads customers, items, payment terms and delivery methods from Zoho. |
 | `zoho_orders.py` | Creates the Zoho draft, attaches the PDF, and downloads the sales order PDF. |
+| `ap.py` | The /ap page: lists the Drive folder, reads each invoice with Gemini, works out the due date and writes the APs tab. |
 | `auth.py` | Shared sign-in, session cookie and lockout. |
 | `config.py` | Reads `.env`. |
 | `templates/`, `static/` | The web page. |

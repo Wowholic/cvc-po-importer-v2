@@ -927,3 +927,10 @@ button:focus-visible, a:focus-visible, .drop:focus-visible {
     transition: none !important;
   }
 }
+
+/* The /ap page */
+.ap { display: grid; gap: 22px; }
+.ap .intro p { max-width: 40em; }
+.ap .intro a { color: inherit; }
+.ap-actions { display: grid; justify-items: center; gap: 10px; }
+.ap-status { margin: 0; color: var(--muted); min-height: 1.4em; }
